@@ -118,6 +118,7 @@ internal sealed partial class HeistKit : Form
             indicator = tab;
             entryAt = pageAt = -10;
             if (i == 1) selected = "1";
+            if (i == 7) snapshot.Mode = "menu_private";
             profileInput.Visible = i == 4;
             ShowEconomyInputs(i == 7);
             using (var bitmap = new Bitmap(Width, Height))

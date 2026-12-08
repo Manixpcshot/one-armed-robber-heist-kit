@@ -91,7 +91,7 @@ internal sealed partial class HeistKit
 
         Rule(g, 25, 482, 193, 482, Edge);
         Button(g, new Rectangle(25, 495, 168, 32), reduced ? "Motion reduced" : "Reduce motion", ToggleMotion);
-        TextAt(g, "v1.5.0", small, Muted, 29, 535);
+        TextAt(g, "v1.5.1", small, Muted, 29, 535);
         Button(g, new Rectangle(25, 559, 168, 36), "Back to game", Dismiss);
     }
 
@@ -115,7 +115,7 @@ internal sealed partial class HeistKit
         TextAt(g, "Mission overview", display, Paper, 246, 80);
         TextAt(g, Detail(), body, Muted, 248, 140);
         Button(g, new Rectangle(248, 190, 185, 39), "Open bag tracker", () => ChangeTab(1), true);
-        Button(g, new Rectangle(446, 190, 159, 39), "Open Sandbox", () => ChangeTab(3));
+        Button(g, new Rectangle(446, 190, 159, 39), "Open Economy", () => ChangeTab(5), snapshot.EconomyReady);
 
         int y = 283;
         Metric(g, new Rectangle(226, y, 241, 121), 1, "TRACKED BAGS", snapshot.PracticeReady ? snapshot.Bags.Count.ToString() : "—");
@@ -272,7 +272,7 @@ internal sealed partial class HeistKit
 
     private void Status(Graphics g, int x, int y)
     {
-        Color color = snapshot.PracticeReady ? Mint : Gold;
+        Color color = snapshot.PracticeReady || snapshot.EconomyReady ? Mint : Gold;
         Dot(g, x + 5, y + 9, 3, color);
         TextAt(g, StatusLabel(), label, color, x + 15, y + 2);
     }
@@ -283,6 +283,7 @@ internal sealed partial class HeistKit
         if (!snapshot.Live) return "WAITING FOR GAME";
         if (snapshot.Mode == "private") return "PRIVATE SESSION  ·  1 PLAYER";
         if (snapshot.Mode == "solo") return "SOLO MISSION";
+        if (snapshot.Mode == "menu_private") return snapshot.EconomyReady ? "PRIVATE MAIN MENU  ·  ECONOMY READY" : "PRIVATE MAIN MENU  ·  LOADING PROFILE";
         if (snapshot.Mode == "menu") return "CONNECTED  ·  MAIN MENU";
         if (snapshot.Mode == "loading") return "CONNECTED  ·  LOADING";
         return "PRACTICE LOCKED";
@@ -291,7 +292,8 @@ internal sealed partial class HeistKit
     private string SessionHint()
     {
         if (!snapshot.Live) return "Start One-Armed Robber to connect.";
-        if (snapshot.Mode == "menu") return "Set Lobby type to Private and start alone.";
+        if (snapshot.Mode == "menu_private") return snapshot.EconomyReady ? "Economy is ready. Start a mission for practice tools." : "Waiting for your game profile to load.";
+        if (snapshot.Mode == "menu") return "Set Lobby type to Private and play alone.";
         if (snapshot.Mode == "loading") return "Waiting for the mission to load.";
         return "Practice requires a private lobby with one player.";
     }

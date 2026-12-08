@@ -22,6 +22,7 @@ internal sealed class Snapshot
     public string EconomyAck = "", EconomyResult = "";
 
     public bool PracticeReady { get { return Mode == "solo" || Mode == "private"; } }
+    public bool EconomyReady { get { return (PracticeReady || Mode == "menu_private") && Cash >= 0; } }
 
     public static Snapshot Read(string path)
     {

@@ -69,7 +69,7 @@ internal sealed partial class HeistKit
 
     private void SendEconomy(string action, int amount)
     {
-        if (!snapshot.PracticeReady || pending.Length > 0) return;
+        if (!snapshot.EconomyReady || pending.Length > 0) return;
         if (preview)
         {
             switch (action)
@@ -96,8 +96,9 @@ internal sealed partial class HeistKit
 
     private void EconomyView(Graphics g)
     {
-        PageTitle(g, "Economy", snapshot.PracticeReady ? "Edit the current mission’s wallet and progression." : SessionHint(), 1);
-        bool ready = snapshot.PracticeReady && pending.Length == 0;
+        string hint = snapshot.EconomyReady ? "Edit your wallet and progression in this private session." : SessionHint();
+        PageTitle(g, "Economy", hint, 1);
+        bool ready = snapshot.EconomyReady && pending.Length == 0;
         Box(g, new Rectangle(226, 126, 751, 133));
         Box(g, new Rectangle(226, 276, 751, 96));
         Box(g, new Rectangle(226, 386, 751, 96));
@@ -120,6 +121,6 @@ internal sealed partial class HeistKit
         Button(g, new Rectangle(807, 432, 149, 35), "Set XP", () => SubmitEconomy("xpset", xpInput, 0, 10000000), false, ready && snapshot.Xp >= 0);
 
         Button(g, new Rectangle(785, 505, 171, 33), "Restore original values", () => SendEconomy("reset", 0), false, ready);
-        TextAt(g, "Mission controls  ·  wallet, level and XP", small, Muted, 247, 514);
+        TextAt(g, snapshot.Mode == "menu_private" ? "Main menu  ·  private session" : "Wallet, level and XP", small, Muted, 247, 514);
     }
 }

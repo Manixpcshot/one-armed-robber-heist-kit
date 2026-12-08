@@ -14,6 +14,7 @@ local started = os.time()
 local walk, jump, protected = 1, 1, false
 local options, wallet = 0, nil
 local economy, lastEconomy, economyAck, economyResult = nil, "", "", ""
+local menuWorld, menuReadyAt = nil, 0
 local lootCache, lootAt = {}, 0
 local boosted = {}
 local sensors, sensorAt = {}, 0
@@ -190,14 +191,39 @@ local function updateWallet(controller)
     end
 end
 
-local function restoreEconomy()
-    if economy and valid(economy.controller) then
-        local controller = economy.controller
-        if economy.cash ~= nil then controller.Cash = economy.cash end
-        if economy.level ~= nil then controller.Level = economy.level end
-        if economy.xp ~= nil then controller.EXP = economy.xp end
-    end
+local function restoreEconomy(controller)
+    if not economy then return end
+    local old = economy
     economy = nil
+    local function restoreFields(target)
+        if not valid(target) then return end
+        for field, value in pairs(old.original) do target[field] = value end
+    end
+    safe(function() restoreFields(old.controller) end)
+    if valid(controller) and controller:GetAddress() ~= old.address then
+        safe(function() restoreFields(controller) end)
+    end
+end
+
+local function syncEconomy(controller)
+    if not economy then return true end
+    local address = controller:GetAddress()
+    if address ~= economy.address then
+        -- Wait for the new controller's profile values to load after world travel.
+        if economy.nextAddress ~= address then
+            economy.nextAddress, economy.readyAt = address, os.time() + 2
+        end
+        if os.time() < economy.readyAt then return false end
+        for field, value in pairs(economy.current) do
+            if type(controller[field]) ~= "number" then return false end
+            controller[field] = value
+        end
+        economy.address, economy.controller = address, controller
+    end
+    for field in pairs(economy.current) do
+        if field ~= "Cash" or not enabled(2) then economy.current[field] = controller[field] end
+    end
+    return true
 end
 
 local function updateEconomy(controller)
@@ -211,27 +237,30 @@ local function updateEconomy(controller)
         if action == "reset" then
             options = options & ~2
             updateWallet(controller)
-            restoreEconomy()
+            restoreEconomy(controller)
             return true
         end
         if not amount or amount > 999999999 then return false end
-        if not economy then economy = { controller = controller } end
+        local field, value
         if action == "cashadd" or action == "cashset" then
             options = options & ~2
             updateWallet(controller)
             local current = controller.Cash
             if type(current) ~= "number" then return false end
-            if economy.cash == nil then economy.cash = current end
-            controller.Cash = action == "cashadd" and math.min(999999999, math.max(0, current) + amount) or amount
+            field, value = "Cash", action == "cashadd" and math.min(999999999, math.max(0, current) + amount) or amount
         elseif action == "levelset" and amount >= 1 and amount <= 1000 and type(controller.Level) == "number" then
-            if economy.level == nil then economy.level = controller.Level end
-            controller.Level = amount
+            field, value = "Level", amount
         elseif action == "xpset" and amount <= 10000000 and type(controller.EXP) == "number" then
-            if economy.xp == nil then economy.xp = controller.EXP end
-            controller.EXP = amount
+            field, value = "EXP", amount
         else
             return false
         end
+        if not economy then
+            economy = {controller = controller, address = controller:GetAddress(), original = {}, current = {}}
+        end
+        if economy.original[field] == nil then economy.original[field] = controller[field] end
+        controller[field] = value
+        economy.current[field] = controller[field]
         return true
     end)
     economyAck, economyResult = nonce, (ok and applied) and "ok" or "unavailable"
@@ -286,7 +315,6 @@ local function restore()
     original = nil
     walk, jump, protected, options = 1, 1, false, 0
     if wallet then updateWallet(wallet.controller) end
-    safe(restoreEconomy)
     safe(restoreWeapon)
     restoreSensors()
     restoreLoot()
@@ -350,18 +378,28 @@ end
 local function classify(controller, mode, pawn, mapPath)
     local state = gameplay:GetGameState(controller)
     local players = valid(state) and safe(function() return #state.PlayerArray end) or 0
-    if mapPath:find("/Maps/Menu/", 1, true) then return "menu", players end
+    local standalone = sys:IsStandalone(controller) == true
+    local game = gameplay:GetGameInstance(controller)
+    local lobby = valid(game) and safe(function() return tostring(game.LobbyType:ToString()):lower() end)
+    local privacy = lobby and lobby:match("private%s*$")
+    local privateHost = privacy and players == 1 and valid(mode)
+    if mapPath:find("/Maps/Menu/MainMenu.", 1, true) then
+        if valid(pawn) and (standalone or privateHost) then return "menu_private", players end
+        if not valid(pawn) or players == 0 or not lobby or lobby == "" then return "loading", players end
+        return "menu", players
+    end
+    if mapPath:find("/Maps/Menu/", 1, true) then return "loading", players end
+    if players > 1 then return "locked", players end
     if not valid(mode) or not valid(pawn) or not mode:GetFullName():find("RobberGM", 1, true) then
         return "loading", players
     end
-    if sys:IsStandalone(controller) == true then return "solo", players end
-    local game = gameplay:GetGameInstance(controller)
-    local privacy = valid(game) and safe(function() return tostring(game.LobbyType:ToString()):lower():match("private%s*$") end)
+    if standalone then return "solo", players end
     -- GetGameMode is available only on the authority. PlayerArray and LobbyType
     -- keep this limited to the host of a one-player private mission.
-    if privacy and players == 1 then
+    if privateHost then
         return "private", players
     end
+    if players == 0 or not lobby or lobby == "" then return "loading", players end
     return "locked", players
 end
 
@@ -418,7 +456,13 @@ local function update()
     local mode = gameplay:GetGameMode(controller)
     local state, players = classify(controller, mode, pawn, mapPath)
     local inMission = state == "solo" or state == "private"
-    local marker = inMission and (pawn:GetFullName() .. "@" .. tostring(world:GetAddress())) or (mapPath .. "@" .. state)
+    if state == "menu_private" and menuWorld ~= world:GetAddress() then
+        menuWorld, menuReadyAt = world:GetAddress(), os.time() + 2
+    end
+    local economyReady = (inMission or (state == "menu_private" and os.time() >= menuReadyAt)) and syncEconomy(controller)
+    if state == "locked" or state == "menu" then restoreEconomy() end
+    local worldId = tostring(world:GetAddress())
+    local marker = inMission and (pawn:GetFullName() .. "@" .. worldId) or (mapPath .. "@" .. state .. "@" .. worldId)
     marker = clean(marker)
     if marker ~= session then
         restore()
@@ -429,7 +473,6 @@ local function update()
     if inMission then
         updatePractice(pawn)
         updateWallet(controller)
-        updateEconomy(controller)
         safe(function() updateGear(pawn) end)
         scanSensors(mapPath:match(" ([^ ]+)$") or mapPath)
         if protected or enabled(16384) then
@@ -460,15 +503,16 @@ local function update()
             end
         end
     end
+    if economyReady then updateEconomy(controller) end
     local health, maxHealth = 0, 0
     if inMission then
         health, maxHealth = tonumber(pawn.Health) or 0, tonumber(pawn.MaxHealth) or 0
     end
-    local cash = inMission and tonumber(controller.Cash) or -1
+    local cash = economyReady and tonumber(controller.Cash) or -1
     local gun = inMission and heldWeapon(pawn)
     local rounds = gun and math.floor(gun.BulletsLeft) or -1
-    local level = inMission and tonumber(controller.Level) or -1
-    local xp = inMission and tonumber(controller.EXP) or -1
+    local level = economyReady and tonumber(controller.Level) or -1
+    local xp = economyReady and tonumber(controller.EXP) or -1
     rows[1] = string.format("HEIST5\t%s\t%s\t%s\t%d\t%g\t%g\t%d\t%d\t%s\t%d\t%g\t%g\t%d\t%d\t%d\t%d\t%.3f\t%s\t%s", session, clean(map),
         state, inMission and math.max(0, os.time()-started) or 0, walk, jump, protected and 1 or 0, total,
         acknowledged, players, health, maxHealth, options, math.floor(cash or -1), rounds,
