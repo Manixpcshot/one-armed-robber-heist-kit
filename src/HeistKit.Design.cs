@@ -48,7 +48,9 @@ internal sealed partial class HeistKit
         g.TranslateTransform(contentOffset, 0);
         if (tab == 0) Overview(g);
         else if (tab == 1) Tracker(g);
-        else PracticeView(g);
+        else if (tab == 2) PracticeView(g);
+        else if (tab == 3) ModsView(g);
+        else ProfilesView(g);
         if (motion < 1)
         {
             using (var wash = new SolidBrush(Color.FromArgb((int)(76 * (1 - motion)), Shell)))
@@ -69,7 +71,8 @@ internal sealed partial class HeistKit
         Rule(g, 25, 99, 193, 99, Edge);
 
         TextAt(g, "MISSION", label, Muted, 29, 116);
-        var names = new[] { "Overview", "Bag tracker", "Practice" };
+        var names = new[] { "Overview", "Bag tracker", "Practice", "Sandbox", "Profiles" };
+        var art = new[] { 1, 2, 3, 0, 3 };
         int marker = 146 + (int)(indicator * 58);
         Panel(g, new Rectangle(18, marker + 2, 3, 39), 1, Mint);
         for (int i = 0; i < names.Length; i++)
@@ -78,13 +81,13 @@ internal sealed partial class HeistKit
             int y = 144 + i * 58;
             var bounds = new Rectangle(25, y, 168, 45);
             Button(g, bounds, "", () => ChangeTab(destination), i == tab);
-            DrawIcon(g, i + 1, new Rectangle(31, y + 6, 32, 32));
+            DrawIcon(g, art[i], new Rectangle(31, y + 6, 32, 32));
             TextAt(g, names[i], buttonFont, i == tab ? Ink : Paper, 70, y + 13);
         }
 
         Rule(g, 25, 482, 193, 482, Edge);
         Button(g, new Rectangle(25, 495, 168, 32), reduced ? "Motion reduced" : "Reduce motion", ToggleMotion);
-        TextAt(g, "v1.1.0", small, Muted, 29, 535);
+        TextAt(g, "v1.2.0", small, Muted, 29, 535);
         Button(g, new Rectangle(25, 559, 168, 36), "Back to game", Dismiss);
     }
 
@@ -97,8 +100,7 @@ internal sealed partial class HeistKit
             var state = g.Save();
             using (var clip = Shape(hero, 16)) g.SetClip(clip);
             int crop = Math.Min(cover.Height, (int)(cover.Width * hero.Height / (double)hero.Width));
-            int pan = reduced ? 0 : (int)(Math.Min(6, Math.Max(0, Now - pageAt)) / 6 * 15);
-            g.DrawImage(cover, hero, new Rectangle(0, Math.Max(0, (cover.Height - crop) / 2 + pan), cover.Width, crop), GraphicsUnit.Pixel);
+            g.DrawImage(cover, hero, new Rectangle(0, (cover.Height - crop) / 2, cover.Width, crop), GraphicsUnit.Pixel);
             using (var shade = new LinearGradientBrush(hero, Color.FromArgb(254, Shell), Color.FromArgb(0, Shell), 8f))
                 g.FillRectangle(shade, hero);
             g.Restore(state);
@@ -197,7 +199,7 @@ internal sealed partial class HeistKit
         Box(g, new Rectangle(226, 452, 751, 99));
         TextAt(g, "Restore baseline", heading, Paper, 246, 472);
         TextAt(g, "Restore the current character's movement and damage settings.", small, Muted, 247, 508);
-        Button(g, new Rectangle(787, 483, 166, 36), "Reset practice", () => Practice(1, 1, false), false, unlocked);
+        Button(g, new Rectangle(787, 483, 166, 36), "Reset practice", () => Practice(1, 1, false, 0), false, unlocked);
     }
 
     private void PracticeRow(Graphics g, int y, string caption, double current, bool enabled, Action<double> change)
@@ -279,7 +281,7 @@ internal sealed partial class HeistKit
         if (enabled) buttons.Add(new UiButton { Bounds = input, Click = action });
         Color top = active ? Mint : hovered ? Color.FromArgb(43, 69, 84) : Raised;
         Color bottom = active ? Color.FromArgb(93, 193, 163) : Card;
-        if (!enabled) top = Color.FromArgb(22, 34, 47);
+        if (!enabled) { top = Color.FromArgb(22, 34, 47); bottom = Side; }
         Rectangle face = bounds;
         if (hovered && !reduced) face.Offset(0, -2);
         Panel(g, new Rectangle(bounds.X, bounds.Y + 3, bounds.Width, bounds.Height), 9, Shell);
@@ -317,22 +319,35 @@ internal sealed partial class HeistKit
         Invalidate();
     }
 
-    private void DrawIcon(Graphics g, int index, Rectangle destination)
+    private readonly Bitmap[] iconTiles = new Bitmap[4];
+
+    private void InitIconTiles()
     {
-        if (icons == null)
-        {
-            Gradient(g, destination, Math.Max(5, destination.Width / 4), Raised, Side);
-            return;
-        }
+        if (icons == null) return;
         int width = icons.Width / 2, height = icons.Height / 2;
         int insetX = width / 36, insetY = height / 36;
-        var source = new Rectangle(index % 2 * width + insetX, index / 2 * height + insetY,
-            width - insetX * 2, height - insetY * 2);
         using (var attributes = new ImageAttributes())
         {
             attributes.SetColorKey(Color.FromArgb(0, 0, 0), Color.FromArgb(23, 31, 40));
-            g.DrawImage(icons, destination, source.X, source.Y, source.Width, source.Height, GraphicsUnit.Pixel, attributes);
+            for (int i = 0; i < iconTiles.Length; i++)
+            {
+                var tile = new Bitmap(96, 96, PixelFormat.Format32bppPArgb);
+                using (var canvas = Graphics.FromImage(tile))
+                {
+                    canvas.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    canvas.DrawImage(icons, new Rectangle(0, 0, tile.Width, tile.Height),
+                        i % 2 * width + insetX, i / 2 * height + insetY, width - insetX * 2, height - insetY * 2,
+                        GraphicsUnit.Pixel, attributes);
+                }
+                iconTiles[i] = tile;
+            }
         }
+    }
+
+    private void DrawIcon(Graphics g, int index, Rectangle destination)
+    {
+        Bitmap tile = iconTiles[index];
+        if (tile != null) g.DrawImage(tile, destination);
     }
 
     private static double Ease(double t)

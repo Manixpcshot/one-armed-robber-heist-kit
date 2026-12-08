@@ -11,6 +11,9 @@ local gameplay = StaticFindObject("/Script/Engine.Default__GameplayStatics")
 local session, lastCommand, acknowledged = "", "", ""
 local started = os.time()
 local walk, jump, protected = 1, 1, false
+local options, wallet = 0, nil
+local lootCache, lootAt = {}, 0
+local boosted = {}
 local original
 local pending = false
 local lastError = ""
@@ -28,6 +31,28 @@ end
 
 local function clean(text)
     return text:gsub("[\t\r\n]", " ")
+end
+
+local function enabled(mask)
+    return (options & mask) ~= 0
+end
+
+local function restoreLoot()
+    for _, entry in pairs(boosted) do
+        if valid(entry.item) and entry.item.Value == entry.applied then entry.item.Value = entry.value end
+    end
+    boosted = {}
+end
+
+local function updateWallet(controller)
+    local balance = valid(controller) and controller.Cash
+    if enabled(2) and type(balance) == "number" then
+        if not wallet then wallet = { controller = controller, balance = balance } end
+        if balance < 99999999 then controller.Cash = 99999999 end
+    elseif wallet then
+        if valid(wallet.controller) then wallet.controller.Cash = wallet.balance end
+        wallet = nil
+    end
 end
 
 local function readLine(path)
@@ -78,10 +103,16 @@ local function restore()
             if saved.move.MaxWalkSpeed == saved.walkApplied then saved.move.MaxWalkSpeed = saved.walk end
             if saved.move.JumpZVelocity == saved.jumpApplied then saved.move.JumpZVelocity = saved.jump end
             if saved.pawn.bCanBeDamaged == saved.damageApplied then saved.pawn.bCanBeDamaged = saved.damage end
+            if saved.hiddenByKit then saved.pawn:SetActorHiddenInGame(saved.hidden) end
+            if saved.move.GravityScale == saved.gravityApplied then saved.move.GravityScale = saved.gravity end
+            if saved.pawn.CustomTimeDilation == saved.timeApplied then saved.pawn.CustomTimeDilation = saved.time end
         end)
     end
     original = nil
-    walk, jump, protected = 1, 1, false
+    walk, jump, protected, options = 1, 1, false, 0
+    if wallet then updateWallet(wallet.controller) end
+    restoreLoot()
+    lootCache, lootAt = {}, 0
 end
 
 local function updatePractice(pawn)
@@ -90,19 +121,21 @@ local function updatePractice(pawn)
         if not valid(movement) then return end
         original = {
             pawn = pawn, move = movement, walk = movement.MaxWalkSpeed,
-            jump = movement.JumpZVelocity, damage = pawn.bCanBeDamaged
+            jump = movement.JumpZVelocity, damage = pawn.bCanBeDamaged,
+            hidden = pawn.bHidden == true, gravity = movement.GravityScale, time = pawn.CustomTimeDilation
         }
     end
     local command = readLine(practiceFile)
     if command ~= "" then
         if command ~= lastCommand then
             lastCommand = command
-            local marker, nonce, nextWalk, nextJump, nextProtection =
-                command:match("^([^\t]+)\t(%d+)\t([%d%.]+)\t([%d%.]+)\t([01])$")
+            local marker, nonce, nextWalk, nextJump, nextProtection, flags =
+                command:match("^([^\t]+)\t(%d+)\t([%d%.]+)\t([%d%.]+)\t([01])\t(%d+)$")
             local w, j = tonumber(nextWalk), tonumber(nextJump)
-            if marker == session and w and j and w >= 1 and w <= 3 and j >= 1 and j <= 3 then
-                walk, jump, protected = w, j, nextProtection == "1"
+            if marker == session and w and j and tonumber(flags) <= 31 and w >= 1 and w <= 3 and j >= 1 and j <= 3 then
+                walk, jump, protected, options = w, j, nextProtection == "1", tonumber(flags)
                 acknowledged = nonce
+                lootAt = 0
             end
         end
     end
@@ -115,6 +148,17 @@ local function updatePractice(pawn)
     if movement.MaxWalkSpeed ~= speed then movement.MaxWalkSpeed = speed end
     if movement.JumpZVelocity ~= height then movement.JumpZVelocity = height end
     if original.pawn.bCanBeDamaged ~= damage then original.pawn.bCanBeDamaged = damage end
+    if enabled(1) ~= (original.hiddenByKit == true) then
+        pawn:SetActorHiddenInGame(enabled(1) or original.hidden)
+        original.hiddenByKit = enabled(1)
+    end
+    if movement.GravityScale ~= original.gravityApplied then original.gravity = movement.GravityScale end
+    if pawn.CustomTimeDilation ~= original.timeApplied then original.time = pawn.CustomTimeDilation end
+    local gravity = original.gravity * (enabled(8) and .35 or 1)
+    local time = original.time * (enabled(4) and .55 or 1)
+    if movement.GravityScale ~= gravity then movement.GravityScale = gravity end
+    if pawn.CustomTimeDilation ~= time then pawn.CustomTimeDilation = time end
+    original.gravityApplied, original.timeApplied = movement.GravityScale, pawn.CustomTimeDilation
     original.walkApplied, original.jumpApplied, original.damageApplied =
         movement.MaxWalkSpeed, movement.JumpZVelocity, original.pawn.bCanBeDamaged
 end
@@ -137,12 +181,22 @@ local function classify(controller, mode, pawn, mapPath)
     return "locked", players
 end
 
-local function bagContents()
+local function bagContents(worldName)
     local bags = {}
+    if not enabled(16) and next(boosted) then restoreLoot() end
     for _, item in ipairs(FindAllOf("Money_base_C") or {}) do
-        if valid(item) then
+        if valid(item) and item:GetFullName():find(worldName, 1, true) then
             local parent = item:GetAttachParentActor()
             local amount = item.Value
+            if enabled(16) and type(amount) == "number" and amount > 0 then
+                local key = item:GetFullName()
+                if not boosted[key] then
+                    local applied = math.min(10000000, math.floor(amount * 5))
+                    item.Value = applied
+                    boosted[key] = { item = item, value = amount, applied = applied }
+                    amount = item.Value
+                end
+            end
             if valid(parent) and type(amount) == "number" and amount >= 0 then
                 local name = parent:GetFullName()
                 local contents = bags[name] or { count = 0, value = 0 }
@@ -190,6 +244,7 @@ local function update()
     local rows = {""}
     if inMission then
         updatePractice(pawn)
+        updateWallet(controller)
         if protected then
             local health, maxHealth = pawn.Health, pawn.MaxHealth
             if type(health) == "number" and type(maxHealth) == "number" and health > 0 and health < maxHealth then
@@ -197,7 +252,10 @@ local function update()
             end
         end
         local origin = pawn:K2_GetActorLocation()
-        local contents = bagContents()
+        if os.time() >= lootAt then
+            lootCache, lootAt = bagContents(mapPath:match(" ([^ ]+)$") or mapPath), os.time() + 1
+        end
+        local contents = lootCache
         local seen = {}
         for _, name in ipairs({"Duffelbag_C", "TutorialDuffelbag_C"}) do
             for _, bag in ipairs(FindAllOf(name) or {}) do
@@ -219,9 +277,10 @@ local function update()
     if inMission then
         health, maxHealth = tonumber(pawn.Health) or 0, tonumber(pawn.MaxHealth) or 0
     end
-    rows[1] = string.format("HEIST2\t%s\t%s\t%s\t%d\t%g\t%g\t%d\t%d\t%s\t%d\t%g\t%g", session, clean(map),
+    local cash = inMission and tonumber(controller.Cash) or -1
+    rows[1] = string.format("HEIST3\t%s\t%s\t%s\t%d\t%g\t%g\t%d\t%d\t%s\t%d\t%g\t%g\t%d\t%d", session, clean(map),
         state, inMission and math.max(0, os.time()-started) or 0, walk, jump, protected and 1 or 0, total,
-        acknowledged, players, health, maxHealth)
+        acknowledged, players, health, maxHealth, options, math.floor(cash or -1))
     publish(rows)
 end
 

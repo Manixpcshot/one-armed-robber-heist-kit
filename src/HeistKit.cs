@@ -13,7 +13,7 @@ using System.Windows.Forms;
 
 internal sealed partial class HeistKit : Form
 {
-    private readonly Timer timer = new Timer { Interval = 24 };
+    private readonly Timer timer = new Timer { Interval = 16 };
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly string bridge, motionPath;
     private readonly bool preview;
@@ -60,6 +60,8 @@ internal sealed partial class HeistKit : Form
         reduced = ReadText(motionPath) == "1";
         cover = LoadImage("HeistKit.Cover");
         icons = LoadImage("HeistKit.Icons");
+        LoadProfiles();
+        InitIconTiles();
         Text = "Heist Kit";
         ClientSize = new Size(DesignWidth, DesignHeight);
         StartPosition = FormStartPosition.CenterScreen;
@@ -76,6 +78,12 @@ internal sealed partial class HeistKit : Form
         if (preview)
         {
             snapshot = Snapshot.Demo();
+            if (capture && profiles.Count == 0)
+            {
+                var sample = new Profile { Name = "Roof run", Walk = 2, Jump = 1.5, Options = 8 };
+                profiles.Add(sample);
+                activeProfile = sample;
+            }
             if (capture) Shown += (s,e) => BeginInvoke((Action)SavePreviews);
         }
         else
@@ -102,12 +110,13 @@ internal sealed partial class HeistKit : Form
 
     private void SavePreviews()
     {
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 5; i++)
         {
             tab = i;
             indicator = i;
-            entryAt = pageAt = -2;
+            entryAt = pageAt = -10;
             if (i == 1) selected = "1";
+            profileInput.Visible = i == 4;
             using (var bitmap = new Bitmap(Width, Height))
             {
                 DrawToBitmap(bitmap, ClientRectangle);
@@ -141,8 +150,9 @@ internal sealed partial class HeistKit : Form
             if (Visible) Invalidate();
         }
         if (!Visible) return;
-        if (!preview && !pinned && now - entryAt > .65)
+        if (!preview && !pinned && now - entryAt > .65 && now >= nextFocus)
         {
+            nextFocus = now + .18;
             IntPtr foreground = GetForegroundWindow();
             bool aboveGame = foreground == Handle || IsGameWindow(foreground);
             if (TopMost != aboveGame) TopMost = aboveGame;
@@ -151,9 +161,13 @@ internal sealed partial class HeistKit : Form
         if (Math.Abs(indicator - tab) < .01f) indicator = tab;
         if (!preview && !reduced && Opacity < 1)
             Opacity = Math.Min(1, .53 + Ease((now - entryAt) / .2) * .47);
-        if (!reduced && (Math.Abs(indicator - tab) > .01f || now - pageAt < .24 || tab == 1 ||
-            (tab == 0 && now - pageAt < 6)))
+        if (!reduced && (Math.Abs(indicator - tab) > .01f || now - pageAt < .24))
             Invalidate();
+        else if (!reduced && tab == 1 && Visible && now >= nextRadar)
+        {
+            nextRadar = now + .03;
+            Invalidate();
+        }
     }
 
     private void ProcessRequests(double now)
@@ -242,6 +256,7 @@ internal sealed partial class HeistKit : Form
     {
         if (tab == next) return;
         tab = next;
+        if (profileInput != null) profileInput.Visible = next == 4;
         pageAt = Now;
         cursor = new Point(-1, -1);
         Invalidate();
@@ -257,23 +272,32 @@ internal sealed partial class HeistKit : Form
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (keyData == Keys.F5 || keyData == Keys.Escape) { Dismiss(); return true; }
-        if (keyData >= Keys.D1 && keyData <= Keys.D3) { ChangeTab(keyData - Keys.D1); return true; }
+        if ((profileInput == null || !profileInput.Focused) && keyData >= Keys.D1 && keyData <= Keys.D5)
+        { ChangeTab(keyData - Keys.D1); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
+    private double nextFocus, nextRadar;
+
     private void Practice(double walk, double jump, bool protect)
+    {
+        Practice(walk, jump, protect, snapshot.Options);
+    }
+
+    private void Practice(double walk, double jump, bool protect, int options)
     {
         if (!snapshot.PracticeReady || pending.Length > 0) return;
         if (preview)
         {
             snapshot.Walk = walk; snapshot.Jump = jump; snapshot.Protected = protect;
+            snapshot.Options = options;
             Feedback("Preview setting changed.");
             return;
         }
         string nonce = DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
         string line = string.Join("\t", new[] {
             snapshot.Session, nonce, walk.ToString(CultureInfo.InvariantCulture),
-            jump.ToString(CultureInfo.InvariantCulture), protect ? "1" : "0"
+            jump.ToString(CultureInfo.InvariantCulture), protect ? "1" : "0", options.ToString(CultureInfo.InvariantCulture)
         });
         if (TryWrite(Path.Combine(bridge, "practice.tsv"), line))
         {
@@ -353,6 +377,7 @@ internal sealed partial class HeistKit : Form
             if (tray != null) { tray.ContextMenuStrip.Dispose(); tray.Dispose(); }
             if (cover != null) cover.Dispose();
             if (icons != null) icons.Dispose();
+            foreach (var tile in iconTiles) if (tile != null) tile.Dispose();
             DisposeFonts();
         }
         base.Dispose(disposing);

@@ -17,8 +17,8 @@ internal sealed class Snapshot
     public string Session = "", Map = "", Mode = "", Acknowledged = "";
     public bool Live, Protected;
     public double Walk = 1, Jump = 1, Health, MaxHealth;
-    public long Value;
-    public int Seconds, Players;
+    public long Value, Cash = -1;
+    public int Seconds, Players, Options;
 
     public bool PracticeReady { get { return Mode == "solo" || Mode == "private"; } }
 
@@ -34,12 +34,13 @@ internal sealed class Snapshot
                 string header = reader.ReadLine();
                 if (header == null) return new Snapshot();
                 string[] fields = header.Split('\t');
-                if (fields.Length != 13 || fields[0] != "HEIST2") return new Snapshot();
+                if (fields.Length != 15 || fields[0] != "HEIST3") return new Snapshot();
                 var result = new Snapshot {
                     Session = fields[1], Map = fields[2], Mode = fields[3], Live = true,
                     Seconds = (int)Integer(fields[4]), Walk = Number(fields[5]), Jump = Number(fields[6]),
                     Protected = fields[7] == "1", Value = Integer(fields[8]), Acknowledged = fields[9],
-                    Players = (int)Integer(fields[10]), Health = Number(fields[11]), MaxHealth = Number(fields[12])
+                    Players = (int)Integer(fields[10]), Health = Number(fields[11]), MaxHealth = Number(fields[12]),
+                    Options = (int)Integer(fields[13]), Cash = Integer(fields[14])
                 };
                 string line;
                 while (result.Bags.Count < 100 && (line = reader.ReadLine()) != null)
@@ -76,7 +77,7 @@ internal sealed class Snapshot
     {
         var result = new Snapshot {
             Session = "preview", Map = "Jewellery Store", Live = true, Mode = "private", Players = 1,
-            Value = 18400, Seconds = 218, Walk = 1.5, Jump = 1, Health = 84, MaxHealth = 100
+            Value = 18400, Cash = 55331, Options = 8, Seconds = 218, Walk = 1.5, Jump = 1, Health = 84, MaxHealth = 100
         };
         result.Bags.Add(new Bag { Id = "1", X = -5, Y = 8, Distance = 9.4, Items = 3, Value = 9200 });
         result.Bags.Add(new Bag { Id = "2", X = 13, Y = 16, Distance = 20.6, Items = 2, Value = 6400 });
