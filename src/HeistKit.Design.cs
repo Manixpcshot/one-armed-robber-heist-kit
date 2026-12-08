@@ -90,7 +90,7 @@ internal sealed partial class HeistKit
 
         Rule(g, 25, 482, 193, 482, Edge);
         Button(g, new Rectangle(25, 495, 168, 32), reduced ? "Motion reduced" : "Reduce motion", ToggleMotion);
-        TextAt(g, "v1.3.0", small, Muted, 29, 535);
+        TextAt(g, "v1.4.0", small, Muted, 29, 535);
         Button(g, new Rectangle(25, 559, 168, 36), "Back to game", Dismiss);
     }
 

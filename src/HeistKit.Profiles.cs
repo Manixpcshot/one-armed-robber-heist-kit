@@ -34,7 +34,7 @@ internal sealed partial class HeistKit
                 !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out walk) ||
                 !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out jump) ||
                 !(walk >= 1 && walk <= 3 && jump >= 1 && jump <= 3) ||
-                !int.TryParse(parts[4], out flags) || flags < 0 || flags > 1023)
+                !int.TryParse(parts[4], out flags) || flags < 0 || flags > 32767)
                 continue;
             if (profiles.Count >= 30) break;
             profiles.Add(new Profile { Name = parts[0], Walk = walk, Jump = jump, Protect = parts[3] == "1", Options = flags });
@@ -126,6 +126,8 @@ internal sealed partial class HeistKit
         Button(g, new Rectangle(247, 475, 76, 33), "Prev", () => profilePage--, false, profilePage > 0);
         Button(g, new Rectangle(484, 475, 76, 33), "Next", () => profilePage++, false, profilePage + 1 < pageCount);
         TextAt(g, (profilePage + 1) + " / " + pageCount, small, Muted, 385, 484);
+        Button(g, new Rectangle(247, 512, 313, 28), "Range kit  ·  ammo, recoil and auto heal",
+            () => Practice(1, 1, false, 1024 | 8192 | 16384), false, snapshot.PracticeReady && pending.Length == 0);
 
         string name = activeProfile == null ? "Choose a profile" : activeProfile.Name;
         TextAt(g, name, heading, Paper, 615, 147);
@@ -144,18 +146,30 @@ internal sealed partial class HeistKit
             () => Practice(1, 1, true, 4), false, available);
         Button(g, new Rectangle(615, 456, 342, 39), "Loot run  ·  5× valuables",
             () => Practice(1.5, 1, false, 16), false, available);
+        Button(g, new Rectangle(615, 504, 342, 34), "Ghost  ·  hide, blind cameras and mute guard hearing",
+            () => Practice(1, 1, false, 1 | 2048 | 4096), false, available);
     }
 
-    private bool mobilityPage;
+    private int sandboxPage;
 
     private void ModsView(Graphics g)
     {
         PageTitle(g, "Sandbox", snapshot.PracticeReady ? "Toggle modifiers for this mission." : SessionHint(), 0);
-        Button(g, new Rectangle(226, 120, 144, 33), "Mission tools", () => mobilityPage = false, !mobilityPage);
-        Button(g, new Rectangle(380, 120, 144, 33), "Mobility", () => mobilityPage = true, mobilityPage);
+        Button(g, new Rectangle(226, 120, 144, 33), "Mission tools", () => sandboxPage = 0, sandboxPage == 0);
+        Button(g, new Rectangle(380, 120, 144, 33), "Mobility", () => sandboxPage = 1, sandboxPage == 1);
+        Button(g, new Rectangle(534, 120, 160, 33), "Stealth & Gear", () => sandboxPage = 2, sandboxPage == 2);
         Button(g, new Rectangle(809, 120, 168, 33), "Reset all", () => Practice(1, 1, false, 0), false,
             snapshot.PracticeReady && pending.Length == 0);
-        if (mobilityPage)
+        if (sandboxPage == 2)
+        {
+            string rounds = snapshot.Rounds < 0 ? "Hold a weapon to start refilling." : "Refills the held magazine  ·  " + snapshot.Rounds + " rounds";
+            ModRow(g, 168, 1024, "Unlimited ammo", rounds);
+            ModRow(g, 244, 2048, "Blind cameras", "Disable the view sensors on security cameras.");
+            ModRow(g, 320, 4096, "Quiet mode", "Turn off guard noise sensing in this mission.");
+            ModRow(g, 396, 8192, "No recoil", "Suppress recoil strength on the held weapon.");
+            ModRow(g, 472, 16384, "Auto heal", "Restore lost health while alive. Damage still applies.");
+        }
+        else if (sandboxPage == 1)
         {
             ModRow(g, 168, 32, "Fast crouch", "Triple your crouched movement speed.");
             ModRow(g, 244, 64, "Air steering", "Gain stronger directional control in the air.");
@@ -166,7 +180,7 @@ internal sealed partial class HeistKit
         else
         {
             string cash = snapshot.Cash < 0 ? "Wallet unavailable" : snapshot.Cash.ToString("N0") + " in your wallet";
-            ModRow(g, 168, 1, "Invisible model", "Hide your model. NPC detection is game-controlled.");
+            ModRow(g, 168, 1, "Ghost mode", "Hide your model and turn off guard sight sensing.");
             ModRow(g, 244, 2, "Unlimited cash", cash + "  ·  restores on disable", snapshot.Cash >= 0);
             ModRow(g, 320, 4, "Slow movement", "Runs your character at 55% of normal time.");
             ModRow(g, 396, 8, "Low gravity", "Use 35% of the usual falling gravity.");

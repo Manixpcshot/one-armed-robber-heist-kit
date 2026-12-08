@@ -18,7 +18,7 @@ internal sealed class Snapshot
     public bool Live, Protected;
     public double Walk = 1, Jump = 1, Health, MaxHealth;
     public long Value, Cash = -1;
-    public int Seconds, Players, Options;
+    public int Seconds, Players, Options, Rounds = -1;
 
     public bool PracticeReady { get { return Mode == "solo" || Mode == "private"; } }
 
@@ -34,13 +34,13 @@ internal sealed class Snapshot
                 string header = reader.ReadLine();
                 if (header == null) return new Snapshot();
                 string[] fields = header.Split('\t');
-                if (fields.Length != 15 || fields[0] != "HEIST3") return new Snapshot();
+                if (fields.Length != 16 || fields[0] != "HEIST4") return new Snapshot();
                 var result = new Snapshot {
                     Session = fields[1], Map = fields[2], Mode = fields[3], Live = true,
                     Seconds = (int)Integer(fields[4]), Walk = Number(fields[5]), Jump = Number(fields[6]),
                     Protected = fields[7] == "1", Value = Integer(fields[8]), Acknowledged = fields[9],
                     Players = (int)Integer(fields[10]), Health = Number(fields[11]), MaxHealth = Number(fields[12]),
-                    Options = (int)Integer(fields[13]), Cash = Integer(fields[14])
+                    Options = (int)Integer(fields[13]), Cash = Integer(fields[14]), Rounds = (int)Integer(fields[15])
                 };
                 string line;
                 while (result.Bags.Count < 100 && (line = reader.ReadLine()) != null)

@@ -14,6 +14,8 @@ local walk, jump, protected = 1, 1, false
 local options, wallet = 0, nil
 local lootCache, lootAt = {}, 0
 local boosted = {}
+local sensors, sensorAt = {}, 0
+local weaponState
 local original
 local pending = false
 local lastError = ""
@@ -35,6 +37,103 @@ end
 
 local function enabled(mask)
     return (options & mask) ~= 0
+end
+
+local function restoreSensors()
+    for _, entry in pairs(sensors) do
+        if valid(entry.object) then
+            safe(function()
+                if entry.camera then
+                    if not entry.object:GetGenerateOverlapEvents() then entry.object:SetGenerateOverlapEvents(entry.overlap) end
+                else
+                    if entry.sight and not entry.object.bSeePawns then entry.object.bSeePawns = entry.sees end
+                    if entry.sight and entry.object.SightRadius == 0 then entry.object.SightRadius = entry.radius end
+                    if entry.hearing and not entry.object.bHearNoises then entry.object.bHearNoises = entry.hears end
+                end
+            end)
+        end
+    end
+    sensors, sensorAt = {}, 0
+end
+
+local function scanSensors(worldName)
+    if os.time() < sensorAt then return end
+    sensorAt = os.time() + 1
+    if not (enabled(1) or enabled(2048) or enabled(4096)) then return end
+    local function each(class, visit)
+        for _, actor in ipairs(FindAllOf(class) or {}) do
+            if valid(actor) and actor:GetFullName():find(worldName, 1, true) then safe(function() visit(actor) end) end
+        end
+    end
+    if enabled(1) or enabled(4096) then
+        local function guard(actor)
+            local sensor = actor.PawnSensing
+            if not valid(sensor) then return end
+            local id = sensor:GetFullName()
+            local entry = sensors[id]
+            if not entry then
+                entry = {object = sensor, sees = sensor.bSeePawns, radius = sensor.SightRadius, hears = sensor.bHearNoises}
+                sensors[id] = entry
+            end
+            if enabled(1) then
+                sensor.bSeePawns, sensor.SightRadius, entry.sight = false, 0, true
+            end
+            if enabled(4096) then sensor.bHearNoises, entry.hearing = false, true end
+        end
+        each("NPC_Guard_C", guard)
+        each("SensingActor_C", guard)
+    end
+    if enabled(2048) then
+        each("CameraBP_C", function(actor)
+            local sensor = actor.CameraViewCollision
+            if not valid(sensor) then return end
+            local id = sensor:GetFullName()
+            if not sensors[id] then
+                sensors[id] = {object = sensor, camera = true, overlap = sensor:GetGenerateOverlapEvents()}
+            end
+            sensor:SetGenerateOverlapEvents(false)
+        end)
+    end
+end
+
+local function restoreWeapon()
+    local old = weaponState
+    weaponState = nil
+    if old and valid(old.gun) then
+        local gun = old.gun
+        if old.refilled and gun.BulletsLeft == old.capacity then gun.BulletsLeft = old.magazine end
+        if old.reduced and gun.RecoilStrength == 0 then gun.RecoilStrength = old.recoil end
+    end
+end
+
+local function heldWeapon(pawn)
+    local gun = pawn.HoldingGun
+    if not valid(gun) then gun = pawn.HoldingActor end
+    if valid(gun) and type(gun.BulletsLeft) == "number" then return gun end
+end
+
+local function updateGear(pawn)
+    if not (enabled(1024) or enabled(8192)) then return end
+    local gun = heldWeapon(pawn)
+    if not gun then
+        if weaponState then restoreWeapon() end
+        return
+    end
+    if weaponState and gun:GetAddress() ~= weaponState.gun:GetAddress() then restoreWeapon() end
+    if not weaponState then
+        local capacity = gun.MagSize
+        weaponState = {gun = gun, magazine = gun.BulletsLeft, recoil = gun.RecoilStrength,
+            capacity = type(capacity) == "number" and math.max(1, capacity) or math.max(1, gun.BulletsLeft)}
+    end
+    local state = weaponState
+    if enabled(1024) then
+        state.capacity = math.max(state.capacity, gun.BulletsLeft)
+        if gun.BulletsLeft < state.capacity then gun.BulletsLeft = state.capacity end
+        state.refilled = true
+    end
+    if enabled(8192) and type(state.recoil) == "number" then
+        gun.RecoilStrength, state.reduced = 0, true
+    end
 end
 
 local movementMods = {
@@ -138,6 +237,8 @@ local function restore()
     original = nil
     walk, jump, protected, options = 1, 1, false, 0
     if wallet then updateWallet(wallet.controller) end
+    safe(restoreWeapon)
+    restoreSensors()
     restoreLoot()
     lootCache, lootAt = {}, 0
 end
@@ -160,8 +261,11 @@ local function updatePractice(pawn)
                 command:match("^([^\t]+)\t(%d+)\t([%d%.]+)\t([%d%.]+)\t([01])\t(%d+)$")
             local w, j = tonumber(nextWalk), tonumber(nextJump)
             local bits = tonumber(flags)
-            if marker == session and w and j and bits and bits <= 1023 and w >= 1 and w <= 3 and j >= 1 and j <= 3 then
+            if marker == session and w and j and bits and bits <= 32767 and w >= 1 and w <= 3 and j >= 1 and j <= 3 then
+                local previous = options
                 walk, jump, protected, options = w, j, nextProtection == "1", bits
+                if ((previous ~ options) & (1 | 2048 | 4096)) ~= 0 then restoreSensors() end
+                if ((previous ~ options) & (1024 | 8192)) ~= 0 then safe(restoreWeapon) end
                 if enabled(256) then options = options & ~4 end
                 acknowledged = nonce
                 lootAt = 0
@@ -275,7 +379,9 @@ local function update()
     if inMission then
         updatePractice(pawn)
         updateWallet(controller)
-        if protected then
+        safe(function() updateGear(pawn) end)
+        scanSensors(mapPath:match(" ([^ ]+)$") or mapPath)
+        if protected or enabled(16384) then
             local health, maxHealth = pawn.Health, pawn.MaxHealth
             if type(health) == "number" and type(maxHealth) == "number" and health > 0 and health < maxHealth then
                 pawn.Health = maxHealth
@@ -308,9 +414,11 @@ local function update()
         health, maxHealth = tonumber(pawn.Health) or 0, tonumber(pawn.MaxHealth) or 0
     end
     local cash = inMission and tonumber(controller.Cash) or -1
-    rows[1] = string.format("HEIST3\t%s\t%s\t%s\t%d\t%g\t%g\t%d\t%d\t%s\t%d\t%g\t%g\t%d\t%d", session, clean(map),
+    local gun = inMission and heldWeapon(pawn)
+    local rounds = gun and math.floor(gun.BulletsLeft) or -1
+    rows[1] = string.format("HEIST4\t%s\t%s\t%s\t%d\t%g\t%g\t%d\t%d\t%s\t%d\t%g\t%g\t%d\t%d\t%d", session, clean(map),
         state, inMission and math.max(0, os.time()-started) or 0, walk, jump, protected and 1 or 0, total,
-        acknowledged, players, health, maxHealth, options, math.floor(cash or -1))
+        acknowledged, players, health, maxHealth, options, math.floor(cash or -1), rounds)
     publish(rows)
 end
 
