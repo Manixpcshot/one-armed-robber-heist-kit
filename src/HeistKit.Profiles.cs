@@ -34,7 +34,7 @@ internal sealed partial class HeistKit
                 !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out walk) ||
                 !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out jump) ||
                 !(walk >= 1 && walk <= 3 && jump >= 1 && jump <= 3) ||
-                !int.TryParse(parts[4], out flags) || flags < 0 || flags > 31)
+                !int.TryParse(parts[4], out flags) || flags < 0 || flags > 1023)
                 continue;
             if (profiles.Count >= 30) break;
             profiles.Add(new Profile { Name = parts[0], Walk = walk, Jump = jump, Protect = parts[3] == "1", Options = flags });
@@ -139,32 +139,58 @@ internal sealed partial class HeistKit
         TextAt(g, "Ready-made kits", heading, Paper, 615, 310);
         bool available = snapshot.PracticeReady && pending.Length == 0;
         Button(g, new Rectangle(615, 354, 342, 39), "Mobility  ·  2× speed and light gravity",
-            () => Practice(2, 1.5, false, 8), false, available);
+            () => Practice(2, 1.5, false, 8 | 64 | 512), false, available);
         Button(g, new Rectangle(615, 405, 342, 39), "Practice  ·  health guard and slow movement",
             () => Practice(1, 1, true, 4), false, available);
         Button(g, new Rectangle(615, 456, 342, 39), "Loot run  ·  5× valuables",
             () => Practice(1.5, 1, false, 16), false, available);
     }
 
+    private bool mobilityPage;
+
     private void ModsView(Graphics g)
     {
         PageTitle(g, "Sandbox", snapshot.PracticeReady ? "Toggle modifiers for this mission." : SessionHint(), 0);
-        string cash = snapshot.Cash < 0 ? "Wallet unavailable" : snapshot.Cash.ToString("N0") + " in your wallet";
-        ModRow(g, 125, 1, "Invisible model", "Hide your model. NPC detection is game-controlled.");
-        ModRow(g, 209, 2, "Unlimited cash", cash + "  ·  restores on disable", snapshot.Cash >= 0);
-        ModRow(g, 293, 4, "Slow movement", "Runs your character at 55% of normal time.");
-        ModRow(g, 377, 8, "Low gravity", "Use 35% of the usual falling gravity.");
-        ModRow(g, 461, 16, "5× loot value", "Multiply live valuables while this is enabled.");
+        Button(g, new Rectangle(226, 120, 144, 33), "Mission tools", () => mobilityPage = false, !mobilityPage);
+        Button(g, new Rectangle(380, 120, 144, 33), "Mobility", () => mobilityPage = true, mobilityPage);
+        Button(g, new Rectangle(809, 120, 168, 33), "Reset all", () => Practice(1, 1, false, 0), false,
+            snapshot.PracticeReady && pending.Length == 0);
+        if (mobilityPage)
+        {
+            ModRow(g, 168, 32, "Fast crouch", "Triple your crouched movement speed.");
+            ModRow(g, 244, 64, "Air steering", "Gain stronger directional control in the air.");
+            ModRow(g, 320, 128, "Quick stop", "Brake harder when you release forward movement.");
+            ModRow(g, 396, 256, "Turbo", "Run your character at 160% of normal time.");
+            ModRow(g, 472, 512, "Triple jump", "Allow up to three jumps before landing.");
+        }
+        else
+        {
+            string cash = snapshot.Cash < 0 ? "Wallet unavailable" : snapshot.Cash.ToString("N0") + " in your wallet";
+            ModRow(g, 168, 1, "Invisible model", "Hide your model. NPC detection is game-controlled.");
+            ModRow(g, 244, 2, "Unlimited cash", cash + "  ·  restores on disable", snapshot.Cash >= 0);
+            ModRow(g, 320, 4, "Slow movement", "Runs your character at 55% of normal time.");
+            ModRow(g, 396, 8, "Low gravity", "Use 35% of the usual falling gravity.");
+            ModRow(g, 472, 16, "5× loot value", "Multiply live valuables while this is enabled.");
+        }
     }
 
     private void ModRow(Graphics g, int y, int flag, string title, string detail, bool available = true)
     {
         bool enabled = (snapshot.Options & flag) != 0;
-        Box(g, new Rectangle(226, y, 751, 73));
+        Box(g, new Rectangle(226, y, 751, 67));
+        if (enabled) Panel(g, new Rectangle(229, y + 13, 3, 41), 1, Mint);
         TextAt(g, title, heading, Paper, 247, y + 9);
         TextAt(g, detail, small, Muted, 248, y + 42);
-        Button(g, new Rectangle(793, y + 18, 163, 37), enabled ? "Enabled" : "Enable",
-            () => Practice(snapshot.Walk, snapshot.Jump, snapshot.Protected, snapshot.Options ^ flag), enabled,
+        Button(g, new Rectangle(793, y + 15, 163, 37), enabled ? "Turn off" : "Turn on",
+            () => ToggleModifier(flag), enabled,
             snapshot.PracticeReady && pending.Length == 0 && (available || enabled));
+    }
+
+    private void ToggleModifier(int flag)
+    {
+        int next = snapshot.Options ^ flag;
+        if ((next & flag) != 0 && flag == 256) next &= ~4;
+        if ((next & flag) != 0 && flag == 4) next &= ~256;
+        Practice(snapshot.Walk, snapshot.Jump, snapshot.Protected, next);
     }
 }

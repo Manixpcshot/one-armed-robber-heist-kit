@@ -2,16 +2,17 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Linq;
 using System.Windows.Forms;
 
 internal sealed partial class HeistKit
 {
     private const int DesignWidth = 1000, DesignHeight = 620;
-    private static readonly Color Shell = Color.FromArgb(8, 15, 23), Side = Color.FromArgb(12, 23, 33),
-        Card = Color.FromArgb(17, 29, 42), Raised = Color.FromArgb(24, 42, 56),
-        Edge = Color.FromArgb(39, 61, 76), Paper = Color.FromArgb(236, 244, 245),
-        Muted = Color.FromArgb(156, 179, 193), Mint = Color.FromArgb(126, 238, 199),
-        Gold = Color.FromArgb(255, 195, 115), Ink = Color.FromArgb(12, 37, 34);
+    private static readonly Color Shell = Color.FromArgb(13, 12, 24), Side = Color.FromArgb(23, 21, 39),
+        Card = Color.FromArgb(29, 27, 47), Raised = Color.FromArgb(44, 37, 66),
+        Edge = Color.FromArgb(61, 49, 85), Paper = Color.FromArgb(250, 244, 251),
+        Muted = Color.FromArgb(188, 176, 203), Mint = Color.FromArgb(153, 241, 220),
+        Gold = Color.FromArgb(255, 184, 96), Ink = Color.FromArgb(16, 38, 35);
     private readonly Font display = new Font("Segoe UI", 26, FontStyle.Bold),
         brand = new Font("Segoe UI", 17, FontStyle.Bold), heading = new Font("Segoe UI", 14, FontStyle.Bold),
         body = new Font("Segoe UI", 11), buttonFont = new Font("Segoe UI", 10, FontStyle.Bold),
@@ -40,6 +41,8 @@ internal sealed partial class HeistKit
         g.Clear(Shell);
         Gradient(g, new Rectangle(2, 2, 996, 616), 18, Edge, Color.FromArgb(11, 20, 30));
         Panel(g, new Rectangle(3, 3, 994, 614), 17, Shell);
+        Rule(g, 222, 4, 540, 4, Gold);
+        Rule(g, 540, 4, 970, 4, Edge);
         Sidebar(g);
 
         double motion = reduced ? 1 : Ease((Now - pageAt) / .23);
@@ -87,7 +90,7 @@ internal sealed partial class HeistKit
 
         Rule(g, 25, 482, 193, 482, Edge);
         Button(g, new Rectangle(25, 495, 168, 32), reduced ? "Motion reduced" : "Reduce motion", ToggleMotion);
-        TextAt(g, "v1.2.0", small, Muted, 29, 535);
+        TextAt(g, "v1.3.0", small, Muted, 29, 535);
         Button(g, new Rectangle(25, 559, 168, 36), "Back to game", Dismiss);
     }
 
@@ -106,10 +109,12 @@ internal sealed partial class HeistKit
             g.Restore(state);
         }
         Frame(g, hero, 16, Edge);
+        DrawAccents(g, 921, 41);
         Status(g, 246, 40);
         TextAt(g, "Mission overview", display, Paper, 246, 80);
         TextAt(g, Detail(), body, Muted, 248, 140);
         Button(g, new Rectangle(248, 190, 185, 39), "Open bag tracker", () => ChangeTab(1), true);
+        Button(g, new Rectangle(446, 190, 159, 39), "Open Sandbox", () => ChangeTab(3));
 
         int y = 283;
         Metric(g, new Rectangle(226, y, 241, 121), 1, "TRACKED BAGS", snapshot.PracticeReady ? snapshot.Bags.Count.ToString() : "—");
@@ -122,8 +127,12 @@ internal sealed partial class HeistKit
         Button(g, new Rectangle(796, 471, 157, 38), "Open practice", () => ChangeTab(2));
     }
 
+    private bool filledBags, sortByValue;
+
     private void Tracker(Graphics g)
     {
+        var bags = snapshot.Bags.Where(bag => !filledBags || bag.Items > 0);
+        var visible = (sortByValue ? bags.OrderByDescending(bag => bag.Value).ThenBy(bag => bag.Distance) : bags).ToArray();
         PageTitle(g, "Bag tracker", "Locate bags by distance and select one to highlight it on the radar.", 2);
         var radar = new Rectangle(226, 126, 363, 425);
         Box(g, radar);
@@ -146,11 +155,11 @@ internal sealed partial class HeistKit
         }
         Dot(g, cx, cy, 5, Mint);
         double extent = 5;
-        foreach (Bag b in snapshot.Bags)
+        foreach (Bag b in visible)
             extent = Math.Max(extent, Math.Max(Math.Abs(b.X), Math.Abs(b.Y)));
         extent = Math.Ceiling(extent / 5) * 5;
         double radarScale = 104 / extent;
-        foreach (Bag b in snapshot.Bags)
+        foreach (Bag b in visible)
         {
             bool active = b.Id == selected;
             int x = cx + (int)(b.X * radarScale), y = cy - (int)(b.Y * radarScale);
@@ -161,20 +170,22 @@ internal sealed partial class HeistKit
         TextAt(g, "●  BAGS", label, Gold, 314, 491);
         TextAt(g, extent.ToString("0") + " m scale", small, Muted, 480, 490);
 
-        TextAt(g, "Bags by distance", heading, Paper, 624, 145);
-        TextAt(g, snapshot.Bags.Count + " found", small, Mint, 895, 150);
-        if (snapshot.Bags.Count == 0)
-            TextAt(g, snapshot.PracticeReady ? "No bags detected in this area." : SessionHint(), small, Muted, 625, 201);
-        int pages = Math.Max(1, (snapshot.Bags.Count + 4) / 5);
+        TextAt(g, "Tracked bags", heading, Paper, 624, 145);
+        TextAt(g, visible.Length + " found", small, Mint, 895, 150);
+        Button(g, new Rectangle(622, 180, 160, 30), sortByValue ? "Sort: value" : "Sort: nearest", () => { sortByValue = !sortByValue; bagPage = 0; }, sortByValue);
+        Button(g, new Rectangle(795, 180, 165, 30), filledBags ? "Filled only" : "All bags", () => { filledBags = !filledBags; bagPage = 0; }, filledBags);
+        if (visible.Length == 0)
+            TextAt(g, snapshot.PracticeReady ? "No bags match this filter." : SessionHint(), small, Muted, 625, 228);
+        int pages = Math.Max(1, (visible.Length + 3) / 4);
         bagPage = Math.Min(bagPage, pages - 1);
-        for (int i = 0; i < 5 && bagPage * 5 + i < snapshot.Bags.Count; i++)
+        for (int i = 0; i < 4 && bagPage * 4 + i < visible.Length; i++)
         {
-            Bag bag = snapshot.Bags[bagPage * 5 + i];
-            int y = 185 + i * 55;
+            Bag bag = visible[bagPage * 4 + i];
+            int y = 219 + i * 55;
             bool active = bag.Id == selected;
             Button(g, new Rectangle(622, y, 338, 48), "", () => selected = bag.Id, active);
             DrawIcon(g, 1, new Rectangle(630, y + 7, 32, 32));
-            TextAt(g, "Bag " + (bagPage * 5 + i + 1), buttonFont, active ? Ink : Paper, 669, y + 7);
+            TextAt(g, "Bag " + (snapshot.Bags.IndexOf(bag) + 1), buttonFont, active ? Ink : Paper, 669, y + 7);
             TextAt(g, bag.Items + " items  ·  " + bag.Value.ToString("N0") + " value", small, active ? Ink : Muted, 669, y + 27);
             TextAt(g, bag.Distance.ToString("0.0") + " m", buttonFont, active ? Ink : Gold, 896, y + 15);
         }
@@ -224,6 +235,17 @@ internal sealed partial class HeistKit
         TextAt(g, hint, small, Muted, 300, 79);
         Rule(g, 227, 107, 977, 107, Edge);
         Rule(g, 227, 107, 349, 107, Gold);
+        DrawAccents(g, 921, 41);
+    }
+
+    private static void DrawAccents(Graphics g, int x, int y)
+    {
+        using (var edge = new Pen(Gold, 1.4f))
+        using (var dim = new Pen(Edge, 1.4f))
+        {
+            for (int i = 0; i < 4; i++)
+                g.DrawLine(i == 0 ? edge : dim, x + 10 * i, y + 16, x + 10 * i + 8, y);
+        }
     }
 
     private void Metric(Graphics g, Rectangle bounds, int icon, string title, string value)

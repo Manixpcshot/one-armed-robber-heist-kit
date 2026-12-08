@@ -110,10 +110,11 @@ internal sealed partial class HeistKit : Form
 
     private void SavePreviews()
     {
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 6; i++)
         {
-            tab = i;
-            indicator = i;
+            tab = i == 5 ? 3 : i;
+            mobilityPage = i == 5;
+            indicator = tab;
             entryAt = pageAt = -10;
             if (i == 1) selected = "1";
             profileInput.Visible = i == 4;

@@ -37,6 +37,32 @@ local function enabled(mask)
     return (options & mask) ~= 0
 end
 
+local movementMods = {
+    { flag = 32, property = "MaxWalkSpeedCrouched", value = function(base) return base * 3 end },
+    { flag = 64, property = "AirControl", value = function(base) return math.max(base, .95) end },
+    { flag = 128, property = "BrakingDecelerationWalking", value = function(base) return math.max(base, 8000) end },
+    { flag = 512, property = "JumpMaxCount", pawn = true, value = function(base) return math.max(base, 3) end }
+}
+
+local function applyMovementMods(saved, reset)
+    for _, mod in ipairs(movementMods) do
+        local target = mod.pawn and saved.pawn or saved.move
+        local current = target[mod.property]
+        local entry = saved.mobility[mod.property]
+        if type(current) == "number" then
+            if not reset and enabled(mod.flag) then
+                if not entry or current ~= entry.applied then entry = { base = current } end
+                target[mod.property] = mod.value(entry.base)
+                entry.applied = target[mod.property]
+                saved.mobility[mod.property] = entry
+            elseif entry then
+                if current == entry.applied then target[mod.property] = entry.base end
+                saved.mobility[mod.property] = nil
+            end
+        end
+    end
+end
+
 local function restoreLoot()
     for _, entry in pairs(boosted) do
         if valid(entry.item) and entry.item.Value == entry.applied then entry.item.Value = entry.value end
@@ -106,6 +132,7 @@ local function restore()
             if saved.hiddenByKit then saved.pawn:SetActorHiddenInGame(saved.hidden) end
             if saved.move.GravityScale == saved.gravityApplied then saved.move.GravityScale = saved.gravity end
             if saved.pawn.CustomTimeDilation == saved.timeApplied then saved.pawn.CustomTimeDilation = saved.time end
+            applyMovementMods(saved, true)
         end)
     end
     original = nil
@@ -122,7 +149,7 @@ local function updatePractice(pawn)
         original = {
             pawn = pawn, move = movement, walk = movement.MaxWalkSpeed,
             jump = movement.JumpZVelocity, damage = pawn.bCanBeDamaged,
-            hidden = pawn.bHidden == true, gravity = movement.GravityScale, time = pawn.CustomTimeDilation
+            hidden = pawn.bHidden == true, gravity = movement.GravityScale, time = pawn.CustomTimeDilation, mobility = {}
         }
     end
     local command = readLine(practiceFile)
@@ -132,8 +159,10 @@ local function updatePractice(pawn)
             local marker, nonce, nextWalk, nextJump, nextProtection, flags =
                 command:match("^([^\t]+)\t(%d+)\t([%d%.]+)\t([%d%.]+)\t([01])\t(%d+)$")
             local w, j = tonumber(nextWalk), tonumber(nextJump)
-            if marker == session and w and j and tonumber(flags) <= 31 and w >= 1 and w <= 3 and j >= 1 and j <= 3 then
-                walk, jump, protected, options = w, j, nextProtection == "1", tonumber(flags)
+            local bits = tonumber(flags)
+            if marker == session and w and j and bits and bits <= 1023 and w >= 1 and w <= 3 and j >= 1 and j <= 3 then
+                walk, jump, protected, options = w, j, nextProtection == "1", bits
+                if enabled(256) then options = options & ~4 end
                 acknowledged = nonce
                 lootAt = 0
             end
@@ -155,12 +184,13 @@ local function updatePractice(pawn)
     if movement.GravityScale ~= original.gravityApplied then original.gravity = movement.GravityScale end
     if pawn.CustomTimeDilation ~= original.timeApplied then original.time = pawn.CustomTimeDilation end
     local gravity = original.gravity * (enabled(8) and .35 or 1)
-    local time = original.time * (enabled(4) and .55 or 1)
+    local time = original.time * (enabled(4) and .55 or enabled(256) and 1.6 or 1)
     if movement.GravityScale ~= gravity then movement.GravityScale = gravity end
     if pawn.CustomTimeDilation ~= time then pawn.CustomTimeDilation = time end
     original.gravityApplied, original.timeApplied = movement.GravityScale, pawn.CustomTimeDilation
     original.walkApplied, original.jumpApplied, original.damageApplied =
         movement.MaxWalkSpeed, movement.JumpZVelocity, original.pawn.bCanBeDamaged
+    applyMovementMods(original, false)
 end
 
 local function classify(controller, mode, pawn, mapPath)
