@@ -2,6 +2,7 @@ local source = debug.getinfo(1, "S").source:sub(2)
 local directory = source:match("^(.*)[/\\][^/\\]+$") or "."
 local base = directory .. "/"
 local practiceFile = base .. "practice.tsv"
+local economyFile = base .. "economy.tsv"
 local outputFile = base .. "status.tsv"
 local requestFile = base .. "panel-request.txt"
 local heartbeatFile = base .. "companion-heartbeat.txt"
@@ -12,6 +13,7 @@ local session, lastCommand, acknowledged = "", "", ""
 local started = os.time()
 local walk, jump, protected = 1, 1, false
 local options, wallet = 0, nil
+local economy, lastEconomy, economyAck, economyResult = nil, "", "", ""
 local lootCache, lootAt = {}, 0
 local boosted = {}
 local sensors, sensorAt = {}, 0
@@ -169,6 +171,14 @@ local function restoreLoot()
     boosted = {}
 end
 
+local function readLine(path)
+    local file = io.open(path, "r")
+    if not file then return "" end
+    local line = file:read("*l") or ""
+    file:close()
+    return line
+end
+
 local function updateWallet(controller)
     local balance = valid(controller) and controller.Cash
     if enabled(2) and type(balance) == "number" then
@@ -180,12 +190,51 @@ local function updateWallet(controller)
     end
 end
 
-local function readLine(path)
-    local file = io.open(path, "r")
-    if not file then return "" end
-    local line = file:read("*l") or ""
-    file:close()
-    return line
+local function restoreEconomy()
+    if economy and valid(economy.controller) then
+        local controller = economy.controller
+        if economy.cash ~= nil then controller.Cash = economy.cash end
+        if economy.level ~= nil then controller.Level = economy.level end
+        if economy.xp ~= nil then controller.EXP = economy.xp end
+    end
+    economy = nil
+end
+
+local function updateEconomy(controller)
+    local line = readLine(economyFile)
+    if line == "" or line == lastEconomy then return end
+    lastEconomy = line
+    local marker, nonce, action, input = line:match("^([^\t]+)\t(%d+)\t([a-z]+)\t(%d+)$")
+    if marker ~= session then return end
+    local amount = tonumber(input)
+    local ok, applied = pcall(function()
+        if action == "reset" then
+            options = options & ~2
+            updateWallet(controller)
+            restoreEconomy()
+            return true
+        end
+        if not amount or amount > 999999999 then return false end
+        if not economy then economy = { controller = controller } end
+        if action == "cashadd" or action == "cashset" then
+            options = options & ~2
+            updateWallet(controller)
+            local current = controller.Cash
+            if type(current) ~= "number" then return false end
+            if economy.cash == nil then economy.cash = current end
+            controller.Cash = action == "cashadd" and math.min(999999999, math.max(0, current) + amount) or amount
+        elseif action == "levelset" and amount >= 1 and amount <= 1000 and type(controller.Level) == "number" then
+            if economy.level == nil then economy.level = controller.Level end
+            controller.Level = amount
+        elseif action == "xpset" and amount <= 10000000 and type(controller.EXP) == "number" then
+            if economy.xp == nil then economy.xp = controller.EXP end
+            controller.EXP = amount
+        else
+            return false
+        end
+        return true
+    end)
+    economyAck, economyResult = nonce, (ok and applied) and "ok" or "unavailable"
 end
 
 local function writeLine(path, line)
@@ -237,6 +286,7 @@ local function restore()
     original = nil
     walk, jump, protected, options = 1, 1, false, 0
     if wallet then updateWallet(wallet.controller) end
+    safe(restoreEconomy)
     safe(restoreWeapon)
     restoreSensors()
     restoreLoot()
@@ -372,13 +422,14 @@ local function update()
     marker = clean(marker)
     if marker ~= session then
         restore()
-        session, started, acknowledged = marker, os.time(), ""
+        session, started, acknowledged, economyAck, economyResult = marker, os.time(), "", "", ""
     end
     local total = 0
     local rows = {""}
     if inMission then
         updatePractice(pawn)
         updateWallet(controller)
+        updateEconomy(controller)
         safe(function() updateGear(pawn) end)
         scanSensors(mapPath:match(" ([^ ]+)$") or mapPath)
         if protected or enabled(16384) then
@@ -416,9 +467,12 @@ local function update()
     local cash = inMission and tonumber(controller.Cash) or -1
     local gun = inMission and heldWeapon(pawn)
     local rounds = gun and math.floor(gun.BulletsLeft) or -1
-    rows[1] = string.format("HEIST4\t%s\t%s\t%s\t%d\t%g\t%g\t%d\t%d\t%s\t%d\t%g\t%g\t%d\t%d\t%d", session, clean(map),
+    local level = inMission and tonumber(controller.Level) or -1
+    local xp = inMission and tonumber(controller.EXP) or -1
+    rows[1] = string.format("HEIST5\t%s\t%s\t%s\t%d\t%g\t%g\t%d\t%d\t%s\t%d\t%g\t%g\t%d\t%d\t%d\t%d\t%.3f\t%s\t%s", session, clean(map),
         state, inMission and math.max(0, os.time()-started) or 0, walk, jump, protected and 1 or 0, total,
-        acknowledged, players, health, maxHealth, options, math.floor(cash or -1), rounds)
+        acknowledged, players, health, maxHealth, options, math.floor(cash or -1), rounds,
+        math.floor(level or -1), xp or -1, economyAck, economyResult)
     publish(rows)
 end
 

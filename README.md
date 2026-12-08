@@ -23,6 +23,9 @@ An unofficial Windows practice panel and bag tracker for **One-Armed Robber**. T
 | Practice | Movement speed and jump strength from 1× to 3×. Damage protection changes the native damage flag and replenishes a living player's health. Reset restores the current character's baseline settings. |
 | Sandbox | Character model visibility, an active-session wallet floor of 99,999,999, character time scale, low gravity, 5× loot value, triple crouch speed, stronger air steering, quicker braking, 1.6× character time, and three jumps before landing. |
 | Profiles | Store named combinations locally, load them in another mission, update or remove them, or choose a built-in kit. |
+| Economy | Add or set cash, set the current level or XP, and restore the original values. |
+
+Use the [Economy panel](assets/heist-kit-economy.png) to edit the active mission. A manual wallet edit turns off Unlimited Cash and uses the original wallet as its starting balance. **Restore original values** restores the values before the edits. The panel uses in-memory game fields.
 
 The bridge enables practice and bag telemetry in standalone missions and one-player private sessions hosted by the local player. The panel displays connection and session state. Practice changes show an acknowledgement after the game applies them. Tracker value counts valuables attached to bags. Ghost mode hides the character and disables guard sight sensors. Quiet mode and Blind cameras separately disable noise sensors and camera overlaps. These options leave existing alarms intact. Unlimited ammo refills the held magazine. No recoil adjusts the held weapon. Auto heal replenishes a living player. The cash floor is applied during the active mission. Switching it off restores the original wallet value. Profiles are stored beside the companion in profiles.tsv.
 

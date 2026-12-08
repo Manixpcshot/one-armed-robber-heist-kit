@@ -53,7 +53,8 @@ internal sealed partial class HeistKit
         else if (tab == 1) Tracker(g);
         else if (tab == 2) PracticeView(g);
         else if (tab == 3) ModsView(g);
-        else ProfilesView(g);
+        else if (tab == 4) ProfilesView(g);
+        else EconomyView(g);
         if (motion < 1)
         {
             using (var wash = new SolidBrush(Color.FromArgb((int)(76 * (1 - motion)), Shell)))
@@ -74,14 +75,14 @@ internal sealed partial class HeistKit
         Rule(g, 25, 99, 193, 99, Edge);
 
         TextAt(g, "MISSION", label, Muted, 29, 116);
-        var names = new[] { "Overview", "Bag tracker", "Practice", "Sandbox", "Profiles" };
-        var art = new[] { 1, 2, 3, 0, 3 };
-        int marker = 146 + (int)(indicator * 58);
+        var names = new[] { "Overview", "Bag tracker", "Practice", "Sandbox", "Profiles", "Economy" };
+        var art = new[] { 1, 2, 3, 0, 3, 1 };
+        int marker = 146 + (int)(indicator * 55);
         Panel(g, new Rectangle(18, marker + 2, 3, 39), 1, Mint);
         for (int i = 0; i < names.Length; i++)
         {
             int destination = i;
-            int y = 144 + i * 58;
+            int y = 144 + i * 55;
             var bounds = new Rectangle(25, y, 168, 45);
             Button(g, bounds, "", () => ChangeTab(destination), i == tab);
             DrawIcon(g, art[i], new Rectangle(31, y + 6, 32, 32));
@@ -90,7 +91,7 @@ internal sealed partial class HeistKit
 
         Rule(g, 25, 482, 193, 482, Edge);
         Button(g, new Rectangle(25, 495, 168, 32), reduced ? "Motion reduced" : "Reduce motion", ToggleMotion);
-        TextAt(g, "v1.4.0", small, Muted, 29, 535);
+        TextAt(g, "v1.5.0", small, Muted, 29, 535);
         Button(g, new Rectangle(25, 559, 168, 36), "Back to game", Dismiss);
     }
 

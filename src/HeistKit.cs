@@ -61,6 +61,7 @@ internal sealed partial class HeistKit : Form
         cover = LoadImage("HeistKit.Cover");
         icons = LoadImage("HeistKit.Icons");
         LoadProfiles();
+        InitEconomyInputs();
         InitIconTiles();
         Text = "Heist Kit";
         ClientSize = new Size(DesignWidth, DesignHeight);
@@ -110,14 +111,15 @@ internal sealed partial class HeistKit : Form
 
     private void SavePreviews()
     {
-        for (int i = 0; i < 7; i++)
+        for (int i = 0; i < 8; i++)
         {
-            tab = i >= 5 ? 3 : i;
-            sandboxPage = i >= 5 ? i - 4 : 0;
+            tab = i == 7 ? 5 : i >= 5 ? 3 : i;
+            sandboxPage = i == 5 || i == 6 ? i - 4 : 0;
             indicator = tab;
             entryAt = pageAt = -10;
             if (i == 1) selected = "1";
             profileInput.Visible = i == 4;
+            ShowEconomyInputs(i == 7);
             using (var bitmap = new Bitmap(Width, Height))
             {
                 DrawToBitmap(bitmap, ClientRectangle);
@@ -212,7 +214,12 @@ internal sealed partial class HeistKit : Form
         }
         snapshot = latest;
         if (pending.Length == 0) return;
-        if (snapshot.Acknowledged == pending)
+        if (snapshot.EconomyAck == pending)
+        {
+            pending = "";
+            Feedback(snapshot.EconomyResult == "ok" ? "Game confirmed the economy change." : "This value is unavailable in the current mission.");
+        }
+        else if (snapshot.Acknowledged == pending)
         {
             pending = "";
             Feedback("Applied to the current player.");
@@ -258,6 +265,7 @@ internal sealed partial class HeistKit : Form
         if (tab == next) return;
         tab = next;
         if (profileInput != null) profileInput.Visible = next == 4;
+        ShowEconomyInputs(next == 5);
         pageAt = Now;
         cursor = new Point(-1, -1);
         Invalidate();
@@ -273,7 +281,7 @@ internal sealed partial class HeistKit : Form
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (keyData == Keys.F5 || keyData == Keys.Escape) { Dismiss(); return true; }
-        if ((profileInput == null || !profileInput.Focused) && keyData >= Keys.D1 && keyData <= Keys.D5)
+        if (!(ActiveControl is TextBox) && keyData >= Keys.D1 && keyData <= Keys.D6)
         { ChangeTab(keyData - Keys.D1); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
     }
