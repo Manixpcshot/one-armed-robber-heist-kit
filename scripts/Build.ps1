@@ -7,8 +7,9 @@ $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPat
 $compiler = Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $exe = Join-Path $output 'HeistKit.exe'
 $art = Join-Path $root 'assets/heist-cover.png'
+$icons = Join-Path $root 'assets/heist-icons.png'
 $sources = Get-ChildItem (Join-Path $root 'src') -Filter '*.cs' | ForEach-Object FullName
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll "/resource:$art,HeistKit.Cover" "/out:$exe" $sources
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll "/resource:$art,HeistKit.Cover" "/resource:$icons,HeistKit.Icons" "/out:$exe" $sources
 if ($LASTEXITCODE) { throw 'Heist Kit compilation failed.' }
 
 $zip = Join-Path $output 'HeistKit-Windows.zip'

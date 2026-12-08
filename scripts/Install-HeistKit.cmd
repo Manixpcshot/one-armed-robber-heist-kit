@@ -101,16 +101,21 @@ try {
     [void][IO.Directory]::CreateDirectory($destination)
     $exe = Join-Path $destination 'HeistKit.exe'
     $runningKit = Get-Process -Name 'HeistKit' -ErrorAction SilentlyContinue | Where-Object Path -eq $exe
-    if ($runningKit) { throw 'Exit Heist Kit from its tray icon before updating.' }
+    foreach ($process in $runningKit) {
+        Stop-Process -Id $process.Id
+        $process.WaitForExit(3000) | Out-Null
+    }
     [void][IO.Directory]::CreateDirectory($scripts)
     [IO.File]::Copy((Join-Path $package 'HeistKit\Scripts\main.lua'),(Join-Path $scripts 'main.lua'),$true)
     [IO.File]::Copy((Join-Path $package 'HeistKit\enabled.txt'),(Join-Path $scripts '..\enabled.txt'),$true)
     [IO.File]::Copy((Join-Path $package 'HeistKit.exe'),$exe,$true)
     [IO.File]::WriteAllText((Join-Path $destination 'bridge.txt'),$scripts,(New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText((Join-Path $scripts 'companion-path.txt'),$exe,(New-Object Text.UTF8Encoding($false)))
     if (-not $env:HEISTKIT_TEST) {
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Heist Kit.lnk'))
         $shortcut.TargetPath = $exe
+        $shortcut.Arguments = '--show'
         $shortcut.WorkingDirectory = $destination
         $shortcut.Save()
         Start-Process -FilePath $exe -WorkingDirectory $destination -WindowStyle Hidden

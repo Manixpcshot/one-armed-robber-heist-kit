@@ -3,15 +3,19 @@ local directory = source:match("^(.*)[/\\][^/\\]+$") or "."
 local base = directory .. "/"
 local practiceFile = base .. "practice.tsv"
 local outputFile = base .. "status.tsv"
+local requestFile = base .. "panel-request.txt"
+local heartbeatFile = base .. "companion-heartbeat.txt"
 
 local sys = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
 local gameplay = StaticFindObject("/Script/Engine.Default__GameplayStatics")
-local session, lastCommand = "", ""
+local session, lastCommand, acknowledged = "", "", ""
 local started = os.time()
 local walk, jump, protected = 1, 1, false
 local original
 local pending = false
 local lastError = ""
+local queuedRequest = false
+local requestedAt, requestSequence, launchedAt = 0, 0, 0
 
 local function valid(object)
     return object ~= nil and object:IsValid()
@@ -26,13 +30,54 @@ local function clean(text)
     return text:gsub("[\t\r\n]", " ")
 end
 
+local function readLine(path)
+    local file = io.open(path, "r")
+    if not file then return "" end
+    local line = file:read("*l") or ""
+    file:close()
+    return line
+end
+
+local function writeLine(path, line)
+    local file = io.open(path, "w")
+    if not file then return false end
+    local result = file:write(line, "\n")
+    file:close()
+    return result ~= nil
+end
+
+RegisterKeyBind(Key.F5, function() queuedRequest = true end)
+
+local function updateLauncher()
+    local now = os.time()
+    if queuedRequest then
+        queuedRequest = false
+        requestSequence = requestSequence + 1
+        if writeLine(requestFile, tostring(now) .. ":" .. tostring(requestSequence)) then requestedAt = now end
+    end
+    if requestedAt == 0 then return end
+    local heartbeat = tonumber(readLine(heartbeatFile)) or 0
+    if heartbeat >= requestedAt - 2 then
+        if heartbeat >= requestedAt then requestedAt = 0 end
+        return
+    end
+    if now - launchedAt < 2 or now - requestedAt > 12 then return end
+    launchedAt = now
+    local exe = readLine(base .. "companion-path.txt")
+    if not exe:lower():match("^%a:[/\\].*[/\\]heistkit%.exe$") or exe:find('[%"%%!&|<>%^\r\n]') then return end
+    local file = io.open(exe, "rb")
+    if not file then return end
+    file:close()
+    os.execute('start "" /b "' .. exe .. '" --show --from-game')
+end
+
 local function restore()
     if original and valid(original.pawn) and valid(original.move) then
         local saved = original
         safe(function()
             if saved.move.MaxWalkSpeed == saved.walkApplied then saved.move.MaxWalkSpeed = saved.walk end
             if saved.move.JumpZVelocity == saved.jumpApplied then saved.move.JumpZVelocity = saved.jump end
-            saved.pawn.bCanBeDamaged = saved.damage
+            if saved.pawn.bCanBeDamaged == saved.damageApplied then saved.pawn.bCanBeDamaged = saved.damage end
         end)
     end
     original = nil
@@ -48,17 +93,16 @@ local function updatePractice(pawn)
             jump = movement.JumpZVelocity, damage = pawn.bCanBeDamaged
         }
     end
-    local file = io.open(practiceFile, "r")
-    if file then
-        local command = file:read("*l") or ""
-        file:close()
+    local command = readLine(practiceFile)
+    if command ~= "" then
         if command ~= lastCommand then
             lastCommand = command
-            local marker, _, nextWalk, nextJump, nextProtection =
+            local marker, nonce, nextWalk, nextJump, nextProtection =
                 command:match("^([^\t]+)\t(%d+)\t([%d%.]+)\t([%d%.]+)\t([01])$")
             local w, j = tonumber(nextWalk), tonumber(nextJump)
             if marker == session and w and j and w >= 1 and w <= 3 and j >= 1 and j <= 3 then
                 walk, jump, protected = w, j, nextProtection == "1"
+                acknowledged = nonce
             end
         end
     end
@@ -73,6 +117,24 @@ local function updatePractice(pawn)
     if original.pawn.bCanBeDamaged ~= damage then original.pawn.bCanBeDamaged = damage end
     original.walkApplied, original.jumpApplied, original.damageApplied =
         movement.MaxWalkSpeed, movement.JumpZVelocity, original.pawn.bCanBeDamaged
+end
+
+local function classify(controller, mode, pawn, mapPath)
+    local state = gameplay:GetGameState(controller)
+    local players = valid(state) and safe(function() return #state.PlayerArray end) or 0
+    if mapPath:find("/Maps/Menu/", 1, true) then return "menu", players end
+    if not valid(mode) or not valid(pawn) or not mode:GetFullName():find("RobberGM", 1, true) then
+        return "loading", players
+    end
+    if sys:IsStandalone(controller) == true then return "solo", players end
+    local game = gameplay:GetGameInstance(controller)
+    local privacy = valid(game) and safe(function() return tostring(game.LobbyType:ToString()):lower():match("private%s*$") end)
+    -- GetGameMode is available only on the authority. PlayerArray and LobbyType
+    -- keep this limited to the host of a one-player private mission.
+    if privacy and players == 1 then
+        return "private", players
+    end
+    return "locked", players
 end
 
 local function bagContents()
@@ -113,15 +175,16 @@ local function update()
     if not valid(world) then return end
     local mapPath = world:GetFullName()
     local map = mapPath:match("%.([^%.]+)$") or mapPath
+    map = map:gsub("_", " "):gsub("(%l)(%u)", "%1 %2")
     local pawn = gameplay:GetPlayerCharacter(controller, 0)
     local mode = gameplay:GetGameMode(controller)
-    local standalone = sys:IsStandalone(controller) == true
-    local inMission = standalone and valid(pawn) and valid(mode) and mode:GetFullName():find("RobberGM", 1, true) ~= nil
-    local marker = inMission and (pawn:GetFullName() .. "@" .. tostring(world:GetAddress())) or (mapPath .. "@idle")
+    local state, players = classify(controller, mode, pawn, mapPath)
+    local inMission = state == "solo" or state == "private"
+    local marker = inMission and (pawn:GetFullName() .. "@" .. tostring(world:GetAddress())) or (mapPath .. "@" .. state)
     marker = clean(marker)
     if marker ~= session then
         restore()
-        session, started = marker, os.time()
+        session, started, acknowledged = marker, os.time(), ""
     end
     local total = 0
     local rows = {""}
@@ -152,12 +215,18 @@ local function update()
             end
         end
     end
-    rows[1] = string.format("HEIST1\t%s\t%s\t%d\t%d\t%g\t%g\t%d\t%d", session, clean(map:gsub("_", " ")),
-        inMission and 1 or 0, inMission and math.max(0, os.time()-started) or 0, walk, jump, protected and 1 or 0, total)
+    local health, maxHealth = 0, 0
+    if inMission then
+        health, maxHealth = tonumber(pawn.Health) or 0, tonumber(pawn.MaxHealth) or 0
+    end
+    rows[1] = string.format("HEIST2\t%s\t%s\t%s\t%d\t%g\t%g\t%d\t%d\t%s\t%d\t%g\t%g", session, clean(map),
+        state, inMission and math.max(0, os.time()-started) or 0, walk, jump, protected and 1 or 0, total,
+        acknowledged, players, health, maxHealth)
     publish(rows)
 end
 
 LoopAsync(350, function()
+    updateLauncher()
     if pending then return false end
     pending = true
     ExecuteInGameThread(function()
