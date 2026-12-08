@@ -197,7 +197,7 @@ internal sealed class HeistKit : Form
             TextAt(g,item,body,active?Ink:Paper,61,bounds.Y+9);
         }
         TextAt(g,snapshot.Solo?"SOLO PRACTICE":snapshot.Live?"SESSION LOCKED":"BRIDGE OFFLINE",small,snapshot.Solo?Mint:Muted,27,487);
-        TextAt(g,"v1.0.0",small,Muted,27,513);
+        TextAt(g,"v1.0.1",small,Muted,27,513);
         Button(g,new Rectangle(23,538,154,30),"Close  /  F5",Dismiss,Border,Paper);
         Line(g,208,23,208,566,Border);
         if (tab=="Overview") DrawOverview(g);

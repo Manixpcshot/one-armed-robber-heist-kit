@@ -16,7 +16,13 @@ function Test-Game([string] $Folder) {
 }
 function Download-Verified([string] $Uri, [string] $Path, [string] $Hash) {
     Invoke-WebRequest -UseBasicParsing -TimeoutSec 90 -Uri $Uri -OutFile $Path
-    if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Hash) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+    if ($actual -ne $Hash) {
         throw 'Download failed SHA-256 verification.'
     }
 }
